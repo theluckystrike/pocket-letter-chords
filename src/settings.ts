@@ -1,5 +1,5 @@
-import { PluginSettingTab, type SettingDefinitionItem, type SettingGroupItem } from 'obsidian';
-import { sponsorsSettingItems } from './license/github-obsidian';
+import { PluginSettingTab, type SettingDefinitionItem, type SettingGroupItem, type Setting } from 'obsidian';
+import { sponsorsSettingItems, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import { FOLDER_LEAD, PRO_UI, isPro, proNotice } from './pro';
 import type PocketLetterChordsPlugin from './main';
 import { helloSettingItems } from './hello/settings';
@@ -18,7 +18,7 @@ export class PocketLetterChordsSettingTab extends PluginSettingTab {
     ...this.plugin.settings.dictionaries.slice(1).map((d, i): SettingGroupItem => ({ name: d.name, desc: `Folder: ${d.folder}. ${d.bindings.length} chords.`, render: s => { s.addButton(b => b.setButtonText('Edit dictionary').onClick(() => { if (!isPro()) { proNotice(FOLDER_LEAD); return; } this.plugin.openDictionary(i + 1); })); } })),
     { name: 'Add folder dictionary', desc: 'The longest matching folder path selects a dictionary. Other notes use Default.', render: s => { s.addButton(b => b.setButtonText('Add dictionary').onClick(() => { if (!isPro()) { proNotice(FOLDER_LEAD); return; } this.plugin.openDictionary(-1); })); } }
    ]},
-   ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : [])
+   { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'pocket-letter-chords', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : [])
   ];
  }
  async setControlValue(key: string, value: unknown): Promise<void> { this.plugin.flushInput(); await super.setControlValue(key, value); }
