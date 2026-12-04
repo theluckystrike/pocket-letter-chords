@@ -24,7 +24,7 @@ export class DictionaryModal extends Modal {
   });
   const error = el.createEl('p', { cls: 'pocket-letter-chords-error', attr: { role: 'alert' } });
   const read = (): Binding[] => {
-   const parsed: unknown = JSON.parse(rows);
+   const parsed: unknown = JSON.parse(rows.replace(/^\uFEFF/, ''));
    const bindings = validateBindings(parsed);
    if (!isPro() && bindings.some(b => b.keys.length === 3)) throw new Error(THREE_LEAD);
    return bindings;
@@ -34,7 +34,7 @@ export class DictionaryModal extends Modal {
     if (this.index !== 0 && !isPro()) throw new Error('Folder dictionaries need Pro.');
     if (this.index < 0 && this.plugin.settings.dictionaries.length >= 50) throw new Error('Use up to 50 dictionaries.');
     const bindings = read();
-    const path = normalizePath(folder);
+    const path = normalizePath(folder.replace(/\\/g, '/').trim());
     if (this.index !== 0) checkFolder(name, path);
     if (this.index !== 0 && this.plugin.settings.dictionaries.some((d,i) => i !== this.index && d.folder === path)) throw new Error('This folder already has a dictionary.');
     const dictionary = { name: this.index === 0 ? 'Default' : name.trim(), folder: this.index === 0 ? '' : path, bindings };

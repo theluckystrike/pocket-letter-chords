@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, MarkdownView } from 'obsidian-test-mocks/obsidian';
 import PocketLetterChordsPlugin from '../src/main';
-import { chordKey, chooseDictionary, normalizeSettings, parseDictionary, exportDictionary, validateBindings } from '../src/chords';
+import { ChordEngine, checkFolder, chordKey, chooseDictionary, normalizeSettings, parseDictionary, exportDictionary, validateBindings } from '../src/chords';
 import { bindPro, isPro, resetPro, SPONSORS } from '../src/pro';
 import manifest from '../manifest.json';
 afterEach(() => { resetPro(); vi.useRealTimers(); });
@@ -79,5 +79,56 @@ describe('dictionary checks', () => {
  it('repairs invalid persisted data', () => expect(normalizeSettings({paused:'true',dictionaries:[{name:'Bad',folder:'',bindings:[{keys:'qq',text:'x'}]}]})).toEqual({paused:false,dictionaries:[{name:'Bad',folder:'',bindings:[]}]}));
  it('uses the reference sponsor values', () => {
   expect(isPro()).toBe(false); expect(SPONSORS).toMatchObject({clientId:'Ov23lic5UPGPZqhBlBGg',minMonthlyUsd:5,oneTimeUsd:15,oneTimeMonths:0,scope:'read:user'});
+ });
+});
+describe('defensive edge cases', () => {
+ it('guards chordKey, parseDictionary, and normalizeSettings against BOM, CRLF, array, and non-string inputs', () => {
+  expect(chordKey('\uFEFFw+q')).toBe('qw');
+  expect(() => chordKey(null as never)).toThrow();
+  const bomJson = '\uFEFF{\r\n  "version": 1,\r\n  "bindings": [{ "keys": "qw", "text": "Done" }]\r\n}\r\n';
+  expect(parseDictionary(bomJson)).toEqual([{ keys: 'qw', text: 'Done' }]);
+  expect(() => parseDictionary(null as never)).toThrow();
+  expect(() => parseDictionary('[]')).toThrow();
+  expect(normalizeSettings([]).dictionaries).toEqual([{ name: 'Default', folder: '', bindings: [] }]);
+  expect(normalizeSettings({ dictionaries: [null, 'bad', { name: 'Work', folder: 'Work\\Sub\\', bindings: [] }] }).dictionaries[1]?.folder).toBe('Work/Sub');
+ });
+ it('normalizes Windows backslashes and rejects traversal in checkFolder and chooseDictionary', () => {
+  expect(() => checkFolder('Work', 'Work\\Sub')).not.toThrow();
+  expect(() => checkFolder('Work', 'Work\\..\\Secret')).toThrow();
+  expect(() => checkFolder(null as never, 'Work')).toThrow();
+  expect(() => checkFolder('Work', '\\')).toThrow();
+  const settings = normalizeSettings({ dictionaries: [{ name: 'Default', folder: '', bindings: [] }, { name: 'Team', folder: 'Work\\Team\\', bindings: [] }] });
+  expect(chooseDictionary(settings, 'Work\\Team\\A.md', true).name).toBe('Team');
+  expect(chooseDictionary(settings, '/Work/Team/A.md', true).name).toBe('Team');
+  expect(chooseDictionary(settings, null as never, true).name).toBe('Default');
+  expect(chooseDictionary({ paused: false, dictionaries: [] }, 'Work/A.md', true).name).toBe('Default');
+ });
+ it('guards ChordEngine against NaN timestamps and non-string keys', () => {
+  const inserted: string[] = [];
+  const engine = new ChordEngine([{ keys: 'qw', text: 'Done' }], text => inserted.push(text));
+  expect(engine.down('q', 0)).toBe(true);
+  expect(engine.timeLeft(Number.NaN)).toBe(0);
+  engine.tick(Number.NaN);
+  expect(inserted).toEqual(['q']);
+  expect(engine.waiting).toBe(false);
+  expect(engine.down('q', Number.POSITIVE_INFINITY)).toBe(false);
+  expect(engine.down(null as never, 10)).toBe(false);
+  expect(() => engine.up(null as never)).not.toThrow();
+ });
+ it('cleans up completely on repeated onunload and ignores input once stopped', async () => {
+  const { plugin, editor } = setup();
+  await plugin.onload();
+  plugin.openDictionary(0);
+  expect(plugin.dictionaryModal).not.toBeNull();
+  plugin.onunload();
+  plugin.onunload();
+  expect(plugin.pro).toBeNull();
+  expect(plugin.dictionaryModal).toBeNull();
+  const q = key('q');
+  plugin.keyDown(q);
+  expect(q.defaultPrevented).toBe(false);
+  expect(editor.replaceSelection).not.toHaveBeenCalled();
+  plugin.openDictionary(0);
+  expect(plugin.dictionaryModal).toBeNull();
  });
 });

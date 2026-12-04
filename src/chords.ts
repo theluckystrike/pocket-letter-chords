@@ -3,7 +3,8 @@ export interface Dictionary { name: string; folder: string; bindings: Binding[] 
 export interface ChordSettings { paused: boolean; dictionaries: Dictionary[] }
 export const WINDOW_MS = 80;
 export function chordKey(value: string): string {
- const key = value.replace(/\+/g, '').trim();
+ if (typeof value !== 'string') throw new Error('Use two or three different lowercase ASCII letters.');
+ const key = value.replace(/^\uFEFF/, '').replace(/\+/g, '').trim();
  if (!/^[a-z]{2,3}$/.test(key) || new Set(key).size !== key.length) throw new Error('Use two or three different lowercase ASCII letters.');
  return [...key].sort().join('');
 }
@@ -30,14 +31,15 @@ function savedBindings(value: unknown): Binding[] {
  return result;
 }
 export function checkFolder(name: string, path: string): void {
- if (!name.trim() || !path || path === '/' || path === '.' || path.split('/').includes('..')) throw new Error('Enter a name and a vault folder path.');
+ const normPath = typeof path === 'string' ? path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+ if (typeof name !== 'string' || !name.trim() || !normPath || normPath === '.' || normPath.split('/').includes('..')) throw new Error('Enter a name and a vault folder path.');
 }
 export function normalizeSettings(value: unknown): ChordSettings {
- const s = value && typeof value === 'object' ? value as Partial<ChordSettings> : {};
+ const s = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<ChordSettings> : {};
  const dictionaries: Dictionary[] = [];
  if (Array.isArray(s.dictionaries)) for (const d of s.dictionaries.slice(0, 50)) {
   try {
-   if (typeof d.name !== 'string' || typeof d.folder !== 'string') continue;
+   if (!d || typeof d !== 'object' || typeof d.name !== 'string' || typeof d.folder !== 'string') continue;
    dictionaries.push({ name: d.name.slice(0, 100), folder: d.folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''), bindings: savedBindings(d.bindings) });
   } catch { /* Invalid dictionaries are omitted. */ }
  }
@@ -45,14 +47,20 @@ export function normalizeSettings(value: unknown): ChordSettings {
  return { paused: s.paused === true, dictionaries };
 }
 export function chooseDictionary(settings: ChordSettings, path: string, pro: boolean): Dictionary {
- const fallback = settings.dictionaries[0]!;
- if (!pro) return fallback;
- return settings.dictionaries.slice(1).filter(d => d.folder && path.startsWith(d.folder + '/')).sort((a,b) => b.folder.length - a.folder.length)[0] ?? fallback;
+ const fallback = settings?.dictionaries?.[0] ?? { name: 'Default', folder: '', bindings: [] };
+ if (!pro || !Array.isArray(settings?.dictionaries)) return fallback;
+ const normPath = typeof path === 'string' ? path.replace(/\\/g, '/').replace(/^\/+/, '') : '';
+ if (!normPath) return fallback;
+ return settings.dictionaries.slice(1).filter(d => {
+  const folder = typeof d.folder === 'string' ? d.folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+  return folder !== '' && normPath.startsWith(folder + '/');
+ }).sort((a,b) => b.folder.length - a.folder.length)[0] ?? fallback;
 }
 export function parseDictionary(text: string): Binding[] {
+ if (typeof text !== 'string') throw new Error('Use a version 1 dictionary file.');
  if (text.length > 1000000) throw new Error('Dictionary file exceeds 1 MB of text.');
- const data: unknown = JSON.parse(text);
- if (!data || typeof data !== 'object' || (data as { version?: unknown }).version !== 1) throw new Error('Use a version 1 dictionary file.');
+ const data: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
+ if (!data || typeof data !== 'object' || Array.isArray(data) || (data as { version?: unknown }).version !== 1) throw new Error('Use a version 1 dictionary file.');
  return validateBindings((data as { bindings?: unknown }).bindings);
 }
 export function exportDictionary(bindings: Binding[]): string { return JSON.stringify({ version: 1, bindings: validateBindings(bindings) }, null, 2) + '\n'; }
@@ -64,9 +72,10 @@ export class ChordEngine {
  private deadline = 0;
  constructor(readonly bindings: Binding[], private readonly insert: (text: string) => void) {}
  get waiting(): boolean { return this.pending.length > 0; }
- timeLeft(now: number): number { return this.waiting ? Math.max(0, this.deadline - now) : 0; }
- tick(now: number): void { if (this.waiting && now >= this.deadline) this.flush(); }
+ timeLeft(now: number): number { return this.waiting && Number.isFinite(now) ? Math.max(0, this.deadline - now) : 0; }
+ tick(now: number): void { if (this.waiting && (!Number.isFinite(now) || now >= this.deadline)) this.flush(); }
  down(key: string, now: number, repeat = false): boolean {
+  if (typeof key !== 'string' || !key || !Number.isFinite(now)) { this.flush(); return false; }
   this.tick(now);
   if (this.used.has(key)) return true;
   if (repeat || this.held.has(key)) { this.flush(); return false; }
@@ -84,7 +93,7 @@ export class ChordEngine {
   } else if (!this.bindings.some(b => [...this.held].every(k => b.keys.includes(k)))) this.flush();
   return true;
  }
- up(key: string): void { if (this.pending.includes(key)) this.flush(); this.held.delete(key); this.used.delete(key); }
+ up(key: string): void { if (typeof key !== 'string') return; if (this.pending.includes(key)) this.flush(); this.held.delete(key); this.used.delete(key); }
  flush(): void { const text = this.pending.join(''); this.pending = []; if (text) this.insert(text); }
  reset(): void { this.flush(); this.held.clear(); this.used.clear(); this.deadline = 0; }
 }

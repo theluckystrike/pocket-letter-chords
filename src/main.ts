@@ -21,10 +21,12 @@ export default class PocketLetterChordsPlugin extends Plugin {
  private editor: Editor | null = null;
  private timer: number | null = null;
  private composing = false;
+ private stopped = false;
  private tab: PocketLetterChordsSettingTab | null = null;
  async onload(): Promise<void> {
   // First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
   setupHello(this, WHATS_NEW);
+  this.stopped = false;
   await this.loadSettings();
   const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
   this.pro = pro;
@@ -51,13 +53,16 @@ export default class PocketLetterChordsPlugin extends Plugin {
   }});
   this.addCommand({ id: 'edit-dictionary', name: 'Edit the chord dictionary', callback: () => this.openDictionary(0) });
   this.app.workspace.onLayoutReady(() => {
+   if (this.stopped) return;
    void pro.refresh(); this.registerInterval(window.setInterval(() => void pro.refresh(), 6 * 60 * 60 * 1000));
   });
  }
  openDictionary(index: number): void {
+  if (this.stopped) return;
   this.dictionaryModal?.close(); this.dictionaryModal = new DictionaryModal(this, index); this.dictionaryModal.open();
  }
  keyDown(e: KeyboardEvent): void {
+  if (this.stopped) return;
   const view = this.app.workspace.getActiveViewOfType(MarkdownView);
   const editor = view?.editor;
   if (this.settings.paused || this.composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !/^[a-z]$/.test(e.key) || !editor?.hasFocus() || editor.listSelections().length !== 1 || e.defaultPrevented || inVimCommandMode(e)) {
@@ -86,7 +91,16 @@ export default class PocketLetterChordsPlugin extends Plugin {
   this.timer = null;
   this.engine?.reset(); this.engine = null; this.editor = null;
  }
- onunload(): void { this.dictionaryModal?.close(); this.flushInput(); resetPro(); }
+ onunload(): void {
+  this.stopped = true;
+  this.dictionaryModal?.close();
+  this.dictionaryModal = null;
+  this.flushInput();
+  this.composing = false;
+  this.tab = null;
+  this.pro = null;
+  resetPro();
+ }
  async loadSettings(): Promise<void> { this.settings = normalizeSettings(await this.loadData() as unknown); }
  async saveSettings(): Promise<void> { this.flushInput(); await this.saveData(this.settings); this.tab?.update(); }
 }
